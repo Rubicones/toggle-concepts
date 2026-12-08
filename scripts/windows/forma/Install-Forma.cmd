@@ -107,8 +107,8 @@ if errorlevel 1 pause
 '@ | Set-Content -Encoding ASCII (Join-Path $Dir 'Start-Forma.cmd')
 @'
 @echo off
-rem Updates Forma (code, settings, dependencies, lab): fetches the newest installer, then runs it.
-curl.exe -fsSL -o "C:\toggle\Install-Forma.new.cmd" "https://raw.githubusercontent.com/Rubicones/forma/roman/work/windows/Install-Forma.cmd" && move /y "C:\toggle\Install-Forma.new.cmd" "C:\toggle\Install-Forma.cmd" >nul
+rem Updates Forma: takes the newest installer from Roman's branch through git and his GitHub login (the repository is private), then runs it.
+wsl.exe -d Ubuntu-24.04 -u root -e bash -c "cd /root/forma/forma && git fetch -q origin roman/work && git show FETCH_HEAD:windows/Install-Forma.cmd > /mnt/c/toggle/Install-Forma.new.cmd" && move /y "C:\toggle\Install-Forma.new.cmd" "C:\toggle\Install-Forma.cmd" >nul
 call "C:\toggle\Install-Forma.cmd"
 '@ | Set-Content -Encoding ASCII (Join-Path $Dir 'Update-Forma.cmd')
 @'
@@ -177,6 +177,17 @@ if [ ! -x "$NODE_DIR/bin/node" ]; then
   if [ ! -x "$NODE_DIR/bin/node" ]; then mkdir -p "$HOME_DIR/tools"; curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.xz" | tar -xJ -C "$HOME_DIR/tools"; fi
 fi
 export PATH="$NODE_DIR/bin:$PATH"; node --version
+
+step "Вход в GitHub (репозиторий Forma закрытый)"
+# Git for Windows' credential manager signs in to GitHub in the browser and remembers it. From Ubuntu it must be
+# called with the space in "Program Files" escaped; an unescaped path fails with "/mnt/c/Program: not found".
+GCM="/mnt/c/Program Files/Git/mingw64/bin/git-credential-manager.exe"
+if [ -x "$GCM" ]; then
+  git config --global credential.helper "${GCM// /\\ }"
+  echo "Вход в GitHub через окно Windows (откроется при первом обращении, войдите аккаунтом, у которого есть доступ к Forma)."
+else
+  echo "Не найден Git для Windows (git-credential-manager). Установите его: https://git-scm.com/download/win — и запустите установку ещё раз."
+fi
 
 step "Код: ветка $BRANCH"
 if [ ! -d "$REPO/.git" ]; then git clone -q https://github.com/Rubicones/forma.git "$REPO"; fi

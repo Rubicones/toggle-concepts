@@ -24,6 +24,17 @@ if [ ! -x "$NODE_DIR/bin/node" ]; then
 fi
 export PATH="$NODE_DIR/bin:$PATH"; node --version
 
+step "Вход в GitHub (репозиторий Forma закрытый)"
+# Git for Windows' credential manager signs in to GitHub in the browser and remembers it. From Ubuntu it must be
+# called with the space in "Program Files" escaped; an unescaped path fails with "/mnt/c/Program: not found".
+GCM="/mnt/c/Program Files/Git/mingw64/bin/git-credential-manager.exe"
+if [ -x "$GCM" ]; then
+  git config --global credential.helper "${GCM// /\\ }"
+  echo "Вход в GitHub через окно Windows (откроется при первом обращении, войдите аккаунтом, у которого есть доступ к Forma)."
+else
+  echo "Не найден Git для Windows (git-credential-manager). Установите его: https://git-scm.com/download/win — и запустите установку ещё раз."
+fi
+
 step "Код: ветка $BRANCH"
 if [ ! -d "$REPO/.git" ]; then git clone -q https://github.com/Rubicones/forma.git "$REPO"; fi
 cd "$REPO"
