@@ -319,6 +319,17 @@ if ! up; then
   up && echo "Forma работает: http://127.0.0.1:4317" || echo "Forma не запустилась, подробности: @HOME_DIR@/forma.log"
 fi
 if [ "${1:-}" = "local" ]; then shift; "$CLAUDE_BIN" "$@"; exit; fi
+# Remote Control and Forma's own runs need the claude.ai subscription login; it can expire. Then sign in again here.
+logged_in(){ "$CLAUDE_BIN" auth status --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);process.exit(j.loggedIn&&j.authMethod==="claude.ai"?0:1)}catch{process.exit(1)}})'; }
+if ! logged_in; then
+  echo
+  echo "Вход в Claude истёк. Сейчас откроется браузер: выберите аккаунт Claude с подпиской и разрешите доступ."
+  echo "Если вместо браузера показан код или ссылка — откройте ссылку, скопируйте код, вставьте сюда правой кнопкой мыши и нажмите Enter."
+  command -v wslview >/dev/null && export BROWSER=wslview
+  "$CLAUDE_BIN" auth login --claudeai || true
+  logged_in || { echo; read -r -p "Вход не выполнен. Нажмите Enter, чтобы закрыть окно, и запустите «Forma Lab» ещё раз. " _; exit 1; }
+  echo "Вход выполнен."
+fi
 echo
 echo "Лаборатория подключается к приложению Claude."
 echo "Откройте Claude на телефоне (раздел Code) или claude.ai/code в браузере и выберите сессию «Forma Lab»."
