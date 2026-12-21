@@ -285,11 +285,33 @@ FORMA_EXPORT_JS
 echo "$HOME_DIR/tools/export-campaign.mjs"
 
 step "Скрипт запуска"
+# Before the start: is the shared cloud base (Supabase) ready? If not, say why and run on this computer only (file store),
+# so the studio still opens. Secrets are never printed: only the error text of the check.
+cat > "$HOME_DIR/cloud-check.mjs" <<'CHECK'
+import {createRequire} from 'node:module';
+const env = process.env;
+if ((env.FORMA_STORE || 'file').toLowerCase() !== 'supabase') process.exit(0);
+const fail = why => { console.log('CLOUD_FAIL ' + why); process.exit(2); };
+if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) fail('в forma.env нет SUPABASE_URL или SUPABASE_SERVICE_ROLE_KEY');
+try {
+  const {createClient} = await import(createRequire(process.cwd() + '/x.js').resolve('@supabase/supabase-js'));
+  const db = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {auth: {persistSession: false}});
+  const {data, error} = await db.from('schema_meta').select('value').eq('key', 'forma_schema').maybeSingle();
+  if (error) fail('ответ базы: ' + (error.message || error.code || 'ошибка без текста'));
+  if (!data || data.value !== '1') fail('в базе нет отметки схемы Forma (schema_meta.forma_schema = 1)');
+} catch (e) { fail('нет связи с базой: ' + (e.cause?.code || e.message)); }
+CHECK
 cat > "$HOME_DIR/start.sh" <<START
 #!/usr/bin/env bash
 export PATH="$NODE_DIR/bin:\$PATH"
 cd "$REPO"
 if [ -f "$WIN_DIR/forma.env" ] && [ "$WIN_DIR/forma.env" -nt .env ]; then tr -d '\\r' < "$WIN_DIR/forma.env" > .env; chmod 600 .env; fi
+CHECK_OUT="\$(node --env-file-if-exists=.env "$HOME_DIR/cloud-check.mjs" 2>&1)"
+if [ \$? -ne 0 ]; then
+  echo "Общая база Forma (Supabase) не отвечает: \${CHECK_OUT#CLOUD_FAIL }"
+  echo "Покажите это сообщение Диме. А пока Forma работает только на этом компьютере: кампании отсюда Дима не увидит."
+  export FORMA_STORE=file
+fi
 # One Forma at a time: one started in the background (Forma Lab) gives way to this window.
 pkill -f 'node --env-file-if-exists=.env server.mjs' && sleep 1
 echo "Forma запускается: http://127.0.0.1:4317 (закройте это окно, чтобы остановить)."
