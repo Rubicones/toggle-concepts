@@ -42,7 +42,10 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then echo "В пап
 else
   # The working branch is made by the chat on its first push; until then the code comes from main.
   if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then USE="$BRANCH"; else USE=main; [ "$BRANCH" != main ] && echo "Ветки $BRANCH ещё нет (её создаст чат при первой правке): пока беру main."; fi
-  { git fetch -q origin "$USE" && git checkout -q -B "$USE" "origin/$USE"; } || echo "Не удалось обновить код; продолжаю с текущей версией."
+  WAS="$(git rev-parse HEAD 2>/dev/null)"
+  { git fetch -q origin "+refs/heads/$USE:refs/remotes/origin/$USE" && git checkout -q -B "$USE" "origin/$USE"; } || echo "Не удалось обновить код; продолжаю с текущей версией."
+  # A Forma left running (for example by Forma Lab) keeps the old code: stop it, the next start takes the new one.
+  if [ "$WAS" != "$(git rev-parse HEAD)" ] && pkill -f 'node --env-file-if-exists=.env server.mjs'; then echo "Остановил запущенную Forma со старым кодом."; fi
 fi
 git log --oneline -1
 
@@ -131,6 +134,8 @@ cat > "$HOME_DIR/start.sh" <<START
 export PATH="$NODE_DIR/bin:\$PATH"
 cd "$REPO"
 if [ -f "$WIN_DIR/forma.env" ] && [ "$WIN_DIR/forma.env" -nt .env ]; then tr -d '\\r' < "$WIN_DIR/forma.env" > .env; chmod 600 .env; fi
+# One Forma at a time: one started in the background (Forma Lab) gives way to this window.
+pkill -f 'node --env-file-if-exists=.env server.mjs' && sleep 1
 echo "Forma запускается: http://127.0.0.1:4317 (закройте это окно, чтобы остановить)."
 exec npm start
 START

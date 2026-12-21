@@ -14,8 +14,8 @@ $ErrorActionPreference = 'Continue'
 # Russian text from Ubuntu reaches this window as UTF-8; without this it shows as question marks.
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
 $Distro = 'Ubuntu-24.04'; $Dir = 'C:\toggle'; $Old = Join-Path $Dir 'old-toggle-studio'
-# Your name in the shared base, and the code you test: main, as Dima publishes it. forma-author.txt / forma-branch.txt override them.
-$Author = 'Roman'; $Branch = 'main'
+# Your name in the shared base, and the code you test: Dima's branch with the new scripts flow (main if it is gone). forma-author.txt / forma-branch.txt override them.
+$Author = 'Roman'; $Branch = 'feat/scripts-step1'
 function Step($t) { Write-Host "`n== $t" -ForegroundColor Cyan }
 New-Item -ItemType Directory -Force $Dir | Out-Null
 $Self = Join-Path $Dir 'Install-Forma.cmd'
@@ -146,6 +146,8 @@ explorer.exe \\wsl.localhost\Ubuntu-24.04\root\forma\forma
 '@ | Set-Content -Encoding ASCII (Join-Path $Dir 'Open-Forma-Folder.cmd')
 $l = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Forma Studio.lnk'))
 $l.TargetPath = Join-Path $Dir 'Start-Forma.cmd'; $l.WorkingDirectory = $Dir; $l.Save()
+$l = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Update Forma.lnk'))
+$l.TargetPath = Join-Path $Dir 'Update-Forma.cmd'; $l.WorkingDirectory = $Dir; $l.Save()
 $l = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Forma Lab.lnk'))
 $l.TargetPath = Join-Path $Dir 'Forma-Lab.cmd'; $l.WorkingDirectory = $Dir; $l.Save()
 Write-Host 'Start-Forma.cmd, Update-Forma.cmd, Export-Forma-Campaign.cmd, Open-Forma-Folder.cmd, Forma-Lab.cmd, Open-Lab-Results.cmd и значки «Forma Studio» и «Forma Lab» на рабочем столе.'
@@ -196,7 +198,10 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then echo "В пап
 else
   # The working branch is made by the chat on its first push; until then the code comes from main.
   if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then USE="$BRANCH"; else USE=main; [ "$BRANCH" != main ] && echo "Ветки $BRANCH ещё нет (её создаст чат при первой правке): пока беру main."; fi
-  { git fetch -q origin "$USE" && git checkout -q -B "$USE" "origin/$USE"; } || echo "Не удалось обновить код; продолжаю с текущей версией."
+  WAS="$(git rev-parse HEAD 2>/dev/null)"
+  { git fetch -q origin "+refs/heads/$USE:refs/remotes/origin/$USE" && git checkout -q -B "$USE" "origin/$USE"; } || echo "Не удалось обновить код; продолжаю с текущей версией."
+  # A Forma left running (for example by Forma Lab) keeps the old code: stop it, the next start takes the new one.
+  if [ "$WAS" != "$(git rev-parse HEAD)" ] && pkill -f 'node --env-file-if-exists=.env server.mjs'; then echo "Остановил запущенную Forma со старым кодом."; fi
 fi
 git log --oneline -1
 
@@ -285,6 +290,8 @@ cat > "$HOME_DIR/start.sh" <<START
 export PATH="$NODE_DIR/bin:\$PATH"
 cd "$REPO"
 if [ -f "$WIN_DIR/forma.env" ] && [ "$WIN_DIR/forma.env" -nt .env ]; then tr -d '\\r' < "$WIN_DIR/forma.env" > .env; chmod 600 .env; fi
+# One Forma at a time: one started in the background (Forma Lab) gives way to this window.
+pkill -f 'node --env-file-if-exists=.env server.mjs' && sleep 1
 echo "Forma запускается: http://127.0.0.1:4317 (закройте это окно, чтобы остановить)."
 exec npm start
 START
