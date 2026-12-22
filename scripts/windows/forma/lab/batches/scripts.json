@@ -1,0 +1,8 @@
+{
+  "name": "scripts",
+  "about": "New flow (Nine scripts, step 1): nine ideas per brand, each a script with a storyboard sketch. Pick up to 3 cards per brand, then make their looks.",
+  "brands": ["lumo", "grit"],
+  "setup": {"flow": "scripts", "kind": "single", "languages": ["en"], "lengths": [15], "formats": ["9x16", "1x1"],
+            "provider": {"mode": "claude", "billing": "subscription"}},
+  "parallel": 1
+}
