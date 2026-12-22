@@ -52,7 +52,37 @@
 
 Перед командами node: `cd /root/forma/lab`. Node уже в PATH (если нет — `export PATH=/root/toggle/tools/node-v22.22.0-linux-x64/bin:/root/forma/tools/node-v22.22.0-linux-x64/bin:$PATH`).
 
-## Как работаем: два этапа (так договорились с Димой)
+## Новый процесс Димы: «Nine scripts» (главный сейчас)
+
+Forma Романа стоит на ветке Димы `feat/scripts-step1`. В ней новый процесс: в кампании сразу 9 карточек,
+у каждой — идея, сценарий и раскадровка-скетч. Из них выбирают до 3, на каждую делают 3 «лука»
+(Native → World → Bold) с главным кадром, из луков выбирают до 3, финалы запускают вручную.
+Описание — `/root/forma/forma/AGENTS.md`, разделы «Scripts flow».
+
+Нумерация: `#1` — кампания (бренд), `1.4` — её карточка 4, `1.4 Bold` — лук Bold этой карточки.
+
+```bash
+node batch.mjs batches/scripts.json                       # шаг 1: по 9 карточек на бренд (по умолчанию lumo и grit)
+node batch.mjs batches/scripts.json --brands moss         # один бренд
+node revise.mjs cards     "LAB scripts · Lumo"            # карточки и луки, что выбрано
+node revise.mjs comment   "LAB scripts · Lumo" 4 "Hook must name the product"   # замечание к карточке: Forma переписывает её, замечание остаётся в чате карточки
+node revise.mjs rewrite   "LAB scripts · Lumo" 4 "shorter"  # новый сценарий той же идеи
+node revise.mjs newidea   "LAB scripts · Lumo" 4            # заменить карточку новой идеей
+node revise.mjs pick      "LAB scripts · Lumo" 2,7          # выбрать до 3 карточек (утверждает шаг 1)
+node revise.mjs looks     "LAB scripts · Lumo"              # шаг 2: по 3 лука на выбранные карточки
+node revise.mjs look      "LAB scripts · Lumo" 2 bold "warmer, less neon"   # переделать один лук
+node revise.mjs picklooks "LAB scripts · Lumo" 2:bold,7:native             # выбрать до 3 луков
+node batch.mjs --report /mnt/c/toggle/lab/<папка>         # пересобрать страницу: раскадровки, луки, ссылка LINK
+```
+
+- Одна кампания = 9 карточек = около 10–20 вызовов Claude. Пачку гоняй с `parallel` 1 и не больше 2–3 брендов
+  без вопроса Роману. Шаг `looks` дороже (кадры + проверки) — перед ним спроси «запускаем?».
+- Раскадровки — в `shots/…-card-N.png`, луки — `shots/…-card-N-native|world|bold.png`; пути в `summary.md`.
+- Замечания к карточкам и лукам отправляй через `comment` / `look` — так они живут в чате карточки и Дима их видит.
+- Финалы шага 3 лаборатория не запускает: Роман делает это сам в студии (Forma Studio → кампания → шаг 3).
+- Пометка `mark` работает и здесь (оценка всей кампании в её названии); оценки карточек пиши в журнал и в отчёт.
+
+## Классический процесс: два этапа (так договорились с Димой)
 
 1. **Идеи пачкой.** `node batch.mjs batches/ideas.json` — для каждого бренда только сценарий
    (тема, идея, сцены, тексты), по 2 идеи на бренд. Это дёшево. Дальше сценарий не утверждается.

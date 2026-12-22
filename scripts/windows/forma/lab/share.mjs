@@ -68,8 +68,8 @@ export async function shareRun(dir, {scenarioText} = {}) {
   const lang = run.plan?.setup?.languages?.[0] || 'en';
   const link = {};
   for (const r of rows) {
-    for (const file of [...(r.shots?.styles || []), ...(r.shots?.preview || [])].filter(Boolean)) {
-      await upload(cfg, `${prefix}/${file}`, await fs.readFile(path.join(dir, file)), 'image/png');
+    for (const file of [...(r.shots?.styles || []), ...(r.shots?.preview || []), ...(r.cards || []).flatMap(c => [c.shot, ...(c.looks || []).map(l => l.shot)])].filter(Boolean)) {
+      await upload(cfg, `${prefix}/${file}`, await fs.readFile(path.join(dir, file)), file.endsWith('.svg') ? 'image/svg+xml' : 'image/png');
       link[file] = presign(cfg, 'GET', `${prefix}/${file}`);
     }
   }
@@ -82,6 +82,10 @@ export async function shareRun(dir, {scenarioText} = {}) {
     return `<section><h2><span>#${r.no}</span> ${esc(r.brandName)} <small>${esc(verdict(r.campaignName))}</small></h2>
 ${r.error ? `<p class="err">${esc(r.error)}</p>` : ''}
 ${sc ? `<details${styles.length ? '' : ' open'}><summary>Script: ${esc(sc.theme || '')}</summary><pre>${esc(scenarioText ? scenarioText(sc, lang) : sc.idea || '')}</pre></details>` : ''}
+${(r.cards || []).map(c => `<div class="cardx">${img(c.shot, `<b>${r.no}.${c.slot}${c.picked ? ' ✓' : ''}</b> ${esc(c.title)}<br>${esc(c.concept?.theme || c.error || '')}`) || `<p><b>${r.no}.${c.slot}</b> ${esc(c.title || c.error || '')}</p>`}
+${c.scenario ? `<details><summary>Script ${r.no}.${c.slot}</summary><pre>${esc(scenarioText ? scenarioText(c.scenario, lang) : '')}</pre></details>` : ''}
+${c.problems?.length ? `<p class="err">${esc(c.problems.join('; '))}</p>` : ''}
+${c.looks?.length ? `<div class="grid">${c.looks.map(l => img(l.shot, `<b>${r.no}.${c.slot} ${esc(l.step)}${l.picked ? ' ✓' : ''}</b> ${esc(l.name)}`)).join('')}</div>` : ''}</div>`).join('\n')}
 ${styles.length ? `<div class="grid">${styles.map((s, i) => img(r.shots?.styles?.[i], `<b>${r.no}.${i + 1}${i === r.chosenIndex ? ' ✓' : ''}</b> ${esc(s.name)}`)).join('')}</div>` : ''}
 ${r.shots?.preview ? `<div class="grid">${img(r.shots.preview[0], `<b>#${r.no} preview</b> · 2 s`)}${img(r.shots.preview[1], `<b>#${r.no} preview</b> · end`)}</div>` : ''}
 </section>`;
@@ -98,6 +102,7 @@ pre{white-space:pre-wrap;font-size:12.5px;background:var(--bg);padding:8px 10px;
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:10px 0 0}
 figure{margin:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}img{width:100%;display:block;background:#fff}
 figcaption{padding:6px 8px;font-size:12.5px}.err{color:#b3261e}
+.cardx{margin:12px 0;padding-top:10px;border-top:1px solid var(--line)}.cardx figure{border:0}
 </style></head><body><main><h1>${esc(run.batch)}${run.demo ? ' · demo' : ''}</h1>
 <p class="sub">${esc(run.about)}<br>${esc(String(run.startedAt).slice(0, 16).replace('T', ' '))} · link valid 7 days · write comments in the Forma Lab chat using the numbers (#3, 3.2)</p>
 ${cards}</main></body></html>`;

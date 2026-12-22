@@ -5,6 +5,7 @@
 //   node batch.mjs batches/full.json --brands lumo,grit --parallel 1 --stop-after styles
 //   node batch.mjs batches/ideas.json --repeat 3       three separate ideas per brand
 //   node batch.mjs --report <results folder>          rebuild the page (e.g. after revisions)
+//   node batch.mjs batches/scripts.json               new flow ("Nine scripts"): nine scripts with storyboard sketches
 //
 // Only talks to the local Forma API. Never edits Forma's code or data files directly.
 import fs from 'node:fs/promises';
@@ -14,6 +15,10 @@ import {api, BASE} from './api.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const STEPS = ['scenario', 'styles', 'preview', 'final'];
+// The scripts flow (setup.flow = 'scripts', Dima's "Nine scripts"): the batch makes step 1 only, nine cards per campaign.
+// Picking cards and looks is Roman's call: revise.mjs pick / looks.
+const FORMA_REPO = process.env.FORMA_REPO || '/root/forma/forma';
+const isScripts = setup => setup?.flow === 'scripts';
 
 function args(argv) {
   const out = {_: []};
@@ -85,6 +90,13 @@ async function runOne(brand, plan, item, save) {
     Object.assign(item, {campaignId: camp.id, campaignName: camp.name});
     await save();
 
+    if (isScripts(setup)) {
+      const r = await step('scripts', () => api('POST', `/api/campaigns/${camp.id}/scripts`, {notes: plan.notes || ''}));
+      const bad = (r.items || []).filter(i => i.status !== 'ok').length;
+      if (bad) item.error = `${bad} of ${(r.items || []).length} cards failed`;
+      return (item.status = 'done');
+    }
+
     const sc = await step('scenario', () => api('POST', `/api/campaigns/${camp.id}/scenario`, {notes: plan.notes || ''}));
     let needs = sc.campaign?.steps?.scenario?.needs || [];
     if (needs.includes('translation')) await step('translate', () => api('POST', `/api/campaigns/${camp.id}/translate`, {}));
@@ -126,11 +138,11 @@ async function runBatch(file, opt) {
     label: batch.name || path.basename(file, '.json'),
     setup,
     notes: batch.notes || '',
-    stopAfter: opt['stop-after'] || batch.stopAfter || 'preview',
+    stopAfter: isScripts(setup) ? 'scripts' : opt['stop-after'] || batch.stopAfter || 'preview',
     choose: batch.choose ?? 0,
     overrides: opt.demo ? Object.fromEntries(Object.entries(batch.overrides || {}).map(([k, v]) => [k, {...v, provider: {mode: 'demo'}}])) : batch.overrides || {},
   };
-  if (!STEPS.includes(plan.stopAfter)) throw new Error(`stopAfter must be one of: ${STEPS.join(', ')}`);
+  if (!isScripts(setup) && !STEPS.includes(plan.stopAfter)) throw new Error(`stopAfter must be one of: ${STEPS.join(', ')}`);
   const brandList = await loadBrands(opt.brands || batch.brands);
   // "repeat": N — N separate campaigns per brand (more ideas to choose from).
   const repeat = Math.min(5, Math.max(1, Number(opt.repeat || batch.repeat || 1)));
@@ -198,7 +210,7 @@ function scenarioText(sc, lang) {
     return `${l.role}: ${text}`;
   };
   const scenes = (sc.scenes || []).map((s, i) =>
-    `Scene ${i + 1}${s.beat ? ' · ' + s.beat : ''}${s.duration ? ' · ' + s.duration + 's' : ''}\n  ${s.story || ''}\n  ${(s.lines || []).map(line).join('\n  ')}`);
+    `Scene ${i + 1}${s.beat ? ' · ' + s.beat : ''}${s.duration ? ' · ' + s.duration + 's' : ''}${sc.keyScene && sc.keyScene === s.id ? ' · KEY SCENE' : ''}\n  ${s.story || ''}${s.action ? '\n  action: ' + s.action : ''}\n  ${(s.lines || []).map(line).join('\n  ')}`);
   return [`Theme: ${sc.theme || ''}`, `Idea: ${sc.idea || ''}`, ...scenes, sc.notes ? `Notes: ${sc.notes}` : ''].filter(Boolean).join('\n');
 }
 
@@ -250,10 +262,80 @@ async function snapshots(dir, rows, preview, formats) {
   }
 }
 
+// The nine cards of a scripts-flow campaign, each with its storyboard drawn by Forma's own sketch kit (read-only import).
+async function scriptCards(id, campaign) {
+  const v = await api('GET', `/api/campaigns/${id}/scripts`).catch(() => null);
+  if (!v) return [];
+  let kit = null;
+  try { kit = await import(path.join(FORMA_REPO, 'shared/sketch/board.mjs')); } catch {}
+  const setup = campaign.setup || {};
+  const view = {format: setup.formats?.[0] || '9x16', lang: setup.languages?.[0] || 'en', length: setup.lengths?.[0], hook: 1, cta: 1};
+  // Step 2 (after "revise.mjs pick" and "revise.mjs looks"): the looks of each picked card, with their master frames.
+  const lv = v.picked?.length ? await api('GET', `/api/campaigns/${id}/looks`).catch(() => null) : null;
+  const looksOf = slot => (lv?.rows || []).find(r => r.slot === slot)?.looks?.map(l => ({variantId: l.variantId, step: l.step, name: l.name,
+    idea: l.idea, picked: l.picked, stale: l.stale, preview: l.preview ? {url: l.preview.url, format: l.preview.format, problems: l.preview.problems} : null})) || null;
+  return (v.items || []).map(i => {
+    let svg = null;
+    if (kit && i.board && i.scenario) {
+      try { svg = kit.renderBoard(i.board, i.scenario, view, kit.renderLibrary([...(v.library || []), ...(i.objects || [])])); } catch {}
+    }
+    return {slot: i.slot, status: i.status, error: i.error, entryId: i.entryId, title: i.title, concept: i.concept, scenario: i.scenario,
+      problems: [...(i.validation?.errors || []).map(e => 'script: ' + (e.message || e)), ...(i.boardCheck?.errors || []).map(e => 'board: ' + (e.message || e))],
+      picked: (v.picked || []).includes(i.slot), cost: i.cost, svg, looks: looksOf(i.slot)};
+  });
+}
+
+let formatsCache = {};
+async function boardShots(dir, rows) {
+  const withBoards = rows.filter(r => r.cards?.some(c => c.svg || c.looks?.length));
+  if (!withBoards.length) return;
+  await fs.mkdir(path.join(dir, 'shots'), {recursive: true});
+  let browser = null;
+  if (!process.env.LAB_NO_SHOTS) {
+    try { const {chromium} = await import('playwright'); browser = await chromium.launch(process.env.LAB_CHROME ? {executablePath: process.env.LAB_CHROME} : {}); } catch {}
+  }
+  try {
+    for (const r of withBoards) {
+      const base = `${String(r.no).padStart(2, '0')}-${slug(r.brand)}${r.take > 1 ? '-' + r.take : ''}`;
+      for (const c of r.cards) {
+        if (!c.svg) continue;
+        const file = `shots/${base}-card-${c.slot}`;
+        await fs.writeFile(path.join(dir, file + '.svg'), c.svg);
+        c.shot = file + '.svg';
+        if (browser) {
+          const page = await browser.newPage({viewport: {width: 1400, height: 900}});
+          await page.setContent(`<html><body style="margin:0;background:#fff">${c.svg}</body></html>`);
+          const el = await page.$('svg');
+          await (el || page).screenshot({path: path.join(dir, file + '.png')});
+          await page.close();
+          c.shot = file + '.png';
+        }
+        delete c.svg;
+      }
+      for (const c of r.cards) for (const l of c.looks || []) {
+        if (!browser || !l.preview?.url) continue;
+        const f = formatsCache[l.preview.format] || {w: 1080, h: 1920};
+        const page = await browser.newPage({viewport: {width: f.w, height: f.h}, deviceScaleFactor: 0.5});
+        await page.goto(l.preview.url, {waitUntil: 'load', timeout: 60000}).catch(() => {});
+        await page.waitForTimeout(2500);
+        l.shot = `shots/${base}-card-${c.slot}-${slug(l.step)}.png`;
+        await page.screenshot({path: path.join(dir, l.shot)});
+        await page.close();
+      }
+    }
+  } finally {
+    await browser?.close();
+  }
+}
+
+const cardText = (c, lang) => [`${c.title}${c.picked ? ' [picked]' : ''}`,
+  c.concept?.moment ? 'Moment: ' + c.concept.moment : '', c.scenario ? scenarioText(c.scenario, lang) : c.error ? 'Error: ' + c.error : ''].filter(Boolean).join('\n');
+
 export async function buildReport(dir) {
   const run = JSON.parse(await fs.readFile(path.join(dir, 'run.json'), 'utf8'));
   const status = await api('GET', '/api/status').catch(() => ({}));
   const formats = Object.fromEntries((status.formats || []).map(f => [f.id, f]));
+  formatsCache = formats;
   const preview = status.previewURL || 'http://127.0.0.1:4318';
   const lang = run.plan?.setup?.languages?.[0] || 'en';
 
@@ -266,12 +348,14 @@ export async function buildReport(dir) {
         row.cost = c.cost;
         row.campaignName = c.name;
         row.chosenIndex = c.steps?.styles?.chosenIndex ?? null;
-        for (const s of STEPS) row[s] = await entryDetails(c.steps?.[s]?.entryId || c.entries?.[s]?.id);
+        if (isScripts(c.setup)) row.cards = await scriptCards(item.campaignId, c);
+        else for (const s of STEPS) row[s] = await entryDetails(c.steps?.[s]?.entryId || c.entries?.[s]?.id);
       }
     }
     rows.push(row);
   }
   await snapshots(dir, rows, preview, formats);
+  await boardShots(dir, rows);
   await fs.writeFile(path.join(dir, 'details.json'), JSON.stringify(rows, null, 2));
 
   // Plain-text summary for the lab chat (and for Dima).
@@ -283,6 +367,9 @@ export async function buildReport(dir) {
     if (r.error) md.push(`Error: ${r.error}`);
     if (r.timings) md.push(`Time: ${Object.entries(r.timings).map(([k, v]) => `${k} ${secs(v)}`).join(', ')}`);
     if (r.cost?.total) md.push(`Estimated cost: $${r.cost.total.toFixed(3)}`);
+    if (r.cards) for (const c of r.cards) md.push('', `### ${r.no}.${c.slot} ${c.title}`, '```', cardText(c, lang), '```',
+      ...(c.problems.length ? ['Problems: ' + c.problems.join('; ')] : []), ...(c.shot ? ['Storyboard picture: ' + path.join(dir, c.shot)] : []),
+      ...(c.looks || []).map(l => `Look ${r.no}.${c.slot} ${l.step}${l.picked ? ' [picked]' : ''}${l.stale ? ' [stale]' : ''}: ${l.name} — ${l.idea}${l.preview?.url ? '\n   Master frame: ' + l.preview.url : ''}${l.shot ? '\n   Picture: ' + path.join(dir, l.shot) : ''}`));
     if (r.scenario) md.push('', '### Script', '```', scenarioText(r.scenario.output?.scenario, lang), '```');
     if (r.styles) md.push('', '### Visual directions', ...(r.styles.output?.styles || []).map((s, i) =>
       `${r.no}.${i + 1} ${i === r.chosenIndex ? '[chosen] ' : ''}**${s.name}** — ${s.idea}\n   ${(s.direction || '').replace(/\n+/g, ' ').slice(0, 600)}${r.shots?.styles?.[i] ? '\n   Picture: ' + path.join(dir, r.shots.styles[i]) : ''}`));
@@ -314,6 +401,12 @@ export async function buildReport(dir) {
   <p class="meta">In Forma: <b>${esc(r.campaignName || '—')}</b>${r.timings ? ' · ' + Object.entries(r.timings).map(([k, v]) => `${esc(k)} ${secs(v)}`).join(' · ') : ''}${r.cost?.total ? ` · ≈ $${r.cost.total.toFixed(3)}` : ''}</p>
   ${r.error ? `<p class="err">${esc(r.error)}</p>` : ''}
   ${sc ? `<details open><summary>Script</summary><pre>${esc(scenarioText(sc, lang))}</pre></details>` : ''}
+  ${r.cards ? `<div class="styles">${r.cards.map(c => `<figure class="${c.picked ? 'chosen' : ''}">
+      ${c.shot ? `<img alt="" src="${esc(c.shot)}">` : ''}
+      <figcaption><b>${r.no}.${c.slot} ${esc(c.title)}</b>${c.picked ? ' ✓' : ''}<br>${esc(c.concept?.theme || c.error || '')}
+      ${c.scenario ? `<details><summary>Script</summary><pre>${esc(scenarioText(c.scenario, lang))}</pre></details>` : ''}
+      ${c.problems.length ? `<p class="err">${esc(c.problems.join('; '))}</p>` : ''}
+      ${(c.looks || []).map(l => `<div><b>${r.no}.${c.slot} ${esc(l.step)}</b>${l.picked ? ' ✓' : ''} ${esc(l.name)}${l.shot ? `<br><img alt="" src="${esc(l.shot)}">` : ''}${l.preview?.url ? ` <a href="${esc(l.preview.url)}" target="_blank">open</a>` : ''}</div>`).join('')}</figcaption></figure>`).join('')}</div>` : ''}
   ${styles.length ? `<div class="styles">${styles.map((s, i) => `<figure class="${i === r.chosenIndex ? 'chosen' : ''}">
       ${s.svg ? `<img alt="" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(s.svg)}">` : ''}
       <figcaption><b>${r.no}.${i + 1} ${esc(s.name)}</b>${i === r.chosenIndex ? ' ✓' : ''}<br>${esc(s.idea)}</figcaption></figure>`).join('')}</div>` : ''}

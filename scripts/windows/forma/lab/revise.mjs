@@ -13,12 +13,22 @@
 //   node revise.mjs continue "<campaign>" [--to styles|preview|final] [--choose 2]
 //                                         take a good idea further: approve script, directions, preview…
 //
+// New flow ("Nine scripts", setup.flow = 'scripts'): cards are numbered 1–9 inside a campaign.
+//   node revise.mjs cards   "<campaign>"                       the nine cards (and looks, if any)
+//   node revise.mjs comment "<campaign>" 4 "what to change"    a comment on card 4: Forma rewrites it, the comment stays in its chat
+//   node revise.mjs rewrite "<campaign>" 4 ["notes"]           a new script for card 4 (same idea)
+//   node revise.mjs newidea "<campaign>" 4                     replace card 4 with a new idea
+//   node revise.mjs pick    "<campaign>" 2,7                   pick up to 3 cards (approves step 1)
+//   node revise.mjs looks   "<campaign>"                       step 2: three looks (Native, World, Bold) per picked card
+//   node revise.mjs look    "<campaign>" 2 bold "feedback"     rebuild one look with feedback
+//   node revise.mjs picklooks "<campaign>" 2:bold,7:native     pick up to 3 looks (step 3 finals start by hand)
+//
 // <campaign> is the campaign id or any part of its name (e.g. "LAB quick · Lumo").
 import {api, findCampaign} from './api.mjs';
 
 const [cmd, query, ...rest] = process.argv.slice(2);
 const usage = () => {
-  console.log('Usage: node revise.mjs styles|script|approve|choose|preview|final|show|mark|continue "<campaign>" [...]');
+  console.log('Usage: node revise.mjs styles|script|approve|choose|preview|final|show|mark|continue|cards|comment|rewrite|newidea|pick|looks|look|picklooks "<campaign>" [...]');
   process.exit(1);
 };
 
@@ -123,10 +133,61 @@ async function main() {
       console.log(`Final: ${r.url}`);
       break;
     }
+    case 'cards':
+      break;
+    case 'comment': {
+      const [slot, ...words] = rest;
+      r = await api('POST', `/api/campaigns/${id}/scripts/comments`, {items: [{slot: Number(slot), message: words.join(' ')}]});
+      break;
+    }
+    case 'rewrite':
+    case 'newidea': {
+      const [slot, ...words] = rest;
+      r = await api('POST', `/api/campaigns/${id}/scripts/${Number(slot)}/rebuild`, cmd === 'newidea' ? {fresh: true} : {notes: words.join(' ')});
+      break;
+    }
+    case 'pick': {
+      const slots = String(rest[0] || '').split(',').map(Number).filter(Boolean);
+      r = await api('POST', `/api/campaigns/${id}/scripts/pick`, {slots});
+      break;
+    }
+    case 'looks':
+      r = await api('POST', `/api/campaigns/${id}/looks`, {});
+      break;
+    case 'look':
+    case 'picklooks': {
+      const lv = await api('GET', `/api/campaigns/${id}/looks`);
+      const find = (slot, step) => {
+        const l = (lv.rows || []).find(x => x.slot === Number(slot))?.looks?.find(x => x.step.toLowerCase() === String(step).toLowerCase());
+        if (!l) throw new Error(`No look "${step}" on card ${slot}. Steps: Native, World, Bold.`);
+        return l.variantId;
+      };
+      if (cmd === 'look') {
+        const [slot, step, ...words] = rest;
+        r = await api('POST', `/api/campaigns/${id}/looks/${find(slot, step)}/rebuild`, {feedback: words.join(' ')});
+      } else {
+        const variants = String(rest[0] || '').split(',').filter(Boolean).map(p => find(...p.split(':')));
+        r = await api('POST', `/api/campaigns/${id}/looks/pick`, {variants});
+      }
+      break;
+    }
     default:
       usage();
   }
-  console.log(state(await api('GET', `/api/campaigns/${id}`)));
+  const now = await api('GET', `/api/campaigns/${id}`);
+  if (now.setup?.flow === 'scripts') {
+    const v = await api('GET', `/api/campaigns/${id}/scripts`);
+    for (const i of v.items || []) {
+      const errs = [...(i.validation?.errors || []), ...(i.boardCheck?.errors || [])].length;
+      console.log(`${i.slot}. ${i.title || '—'}${(v.picked || []).includes(i.slot) ? ' [picked]' : ''}${i.status !== 'ok' ? ' [' + i.status + ']' : ''}${errs ? ` [${errs} problem(s)]` : ''}`);
+    }
+    if (v.picked?.length) {
+      const lv = await api('GET', `/api/campaigns/${id}/looks`).catch(() => null);
+      for (const row of lv?.rows || []) for (const l of row.looks || [])
+        console.log(`  look ${row.slot} ${l.step}: ${l.name}${l.picked ? ' [picked]' : ''}${l.stale ? ' [stale]' : ''}${l.preview?.url ? ' ' + l.preview.url : ''}`);
+    }
+    console.log(`Cost so far: $${(now.cost?.total || 0).toFixed(3)}. Rebuild the page: node batch.mjs --report <results folder>`);
+  } else console.log(state(now));
 }
 
 main().catch(e => { console.error('Error:', e.message); process.exit(1); });
